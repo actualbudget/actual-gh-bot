@@ -107,7 +107,10 @@ describe('Probot Pull Request Handlers', () => {
   let probot: any;
 
   beforeEach(() => {
-    probot = setupProbot();
+    probot = setupProbot({
+      checkSuites: [{ id: 101 }],
+      checkRunsBySuite: { 101: [{ conclusion: 'success' }] },
+    });
   });
 
   afterEach(() => {
@@ -536,6 +539,38 @@ describe('Probot Pull Request Handlers', () => {
           state: 'closed',
           merged: false,
           merged_at: null,
+        },
+      }),
+    });
+
+    expect(mock.pendingMocks()).toStrictEqual([]);
+  });
+
+  test('never removes the needs more approvals label', async () => {
+    const mock = nock('https://api.github.com')
+      .post('/app/installations/2/access_tokens')
+      .reply(200, { token: 'test', permissions: { pull_requests: 'write' } })
+      .put(
+        '/repos/your-repo/your-repo-name/issues/1/labels',
+        (body: unknown) => {
+          expect(body).toStrictEqual({
+            labels: [labels.needsMoreApprovals.name, labels.wip.name],
+          });
+          return true;
+        },
+      )
+      .reply(200);
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: createPayload('converted_to_draft', {
+        pull_request: {
+          ...pullRequestPayload.pull_request,
+          draft: true,
+          labels: [
+            { name: labels.needsMoreApprovals.name },
+            { name: labels.readyForReview.name },
+          ],
         },
       }),
     });

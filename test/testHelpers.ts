@@ -14,6 +14,7 @@ const privateKey = fs.readFileSync(
 
 type CheckSuite = {
   id: number;
+  status?: string;
 };
 
 type WorkflowRun = {
@@ -58,7 +59,7 @@ export const mockCheckSuites = ({
     .get(/\/repos\/your-repo\/your-repo-name\/commits\/[^/]+\/check-suites/)
     .reply(200, {
       total_count: checkSuites.length,
-      check_suites: checkSuites,
+      check_suites: checkSuites.map(s => ({ status: 'completed', ...s })),
     });
 
   for (const suite of checkSuites) {

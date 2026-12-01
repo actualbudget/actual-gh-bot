@@ -113,6 +113,67 @@ describe('Probot Check Suite Handler', () => {
     expect(mock.pendingMocks()).toStrictEqual([]);
   });
 
+  const expectNoStatusLabel = async () => {
+    const mock = nock('https://api.github.com')
+      .post('/app/installations/2/access_tokens')
+      .reply(200, { token: 'test', permissions: { pull_requests: 'write' } })
+      .get('/repos/your-repo/your-repo-name/pulls')
+      .query({ state: 'open', per_page: 100 })
+      .reply(200, [pullRequestResponse])
+      .get('/repos/your-repo/your-repo-name/pulls/1/reviews')
+      .reply(200, [])
+      .put(
+        '/repos/your-repo/your-repo-name/issues/1/labels',
+        (body: unknown) => {
+          expect(body).toStrictEqual({ labels: [] });
+          return true;
+        },
+      )
+      .reply(200);
+
+    await probot.receive({
+      name: 'check_suite',
+      payload: checkSuitePayload,
+    });
+
+    expect(mock.pendingMocks()).toStrictEqual([]);
+  };
+
+  test('holds back ready for review while a check is still running', async () => {
+    probot = setupProbot({
+      checkSuites: [{ id: 101 }, { id: 102 }],
+      checkRunsBySuite: {
+        101: [{ conclusion: 'success' }],
+        102: [{ conclusion: null }],
+      },
+    });
+
+    await expectNoStatusLabel();
+  });
+
+  test('holds back ready for review while a workflow is still queued', async () => {
+    probot = setupProbot({
+      checkSuites: [{ id: 101 }, { id: 102, status: 'queued' }],
+      checkRunsBySuite: { 101: [{ conclusion: 'success' }] },
+      workflowRuns: [
+        {
+          check_suite_id: 102,
+          workflow_id: 8,
+          event: 'pull_request',
+          run_number: 1,
+        },
+      ],
+    });
+
+    await expectNoStatusLabel();
+  });
+
+  test('holds back ready for review before any check has started', async () => {
+    probot = setupProbot();
+
+    await expectNoStatusLabel();
+  });
+
   test('ignores a failure once the same workflow has run again', async () => {
     probot = setupProbot({
       checkSuites: [{ id: 102 }, { id: 101 }],

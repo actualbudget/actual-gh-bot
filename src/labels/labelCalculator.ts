@@ -22,12 +22,16 @@ export async function calculateRequiredLabels(
   const reviewStatus = await pr.getReviewStatus();
 
   if (options.includeFailingCI) {
-    const hasFailure = await pr.hasFailingCI();
-    if (hasFailure) {
+    const ciStatus = await pr.getCIStatus();
+    if (ciStatus === 'failing') {
       if (reviewStatus === 'approved') {
         return ['approved', 'failingCI'];
       }
       return ['failingCI'];
+    }
+    // "ready for review" is a final state: only once CI has finished green.
+    if (ciStatus === 'pending' && reviewStatus === 'readyForReview') {
+      return [];
     }
   }
 

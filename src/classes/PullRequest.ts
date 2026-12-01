@@ -95,21 +95,26 @@ export default class PullRequest {
   }
 
   get additionalLabels() {
-    const labelNames = Object.values(labels).map(l => l.name);
+    // "needs more approvals" is left out so that, once on a PR, it is carried
+    // over like any non-bot label and never removed automatically.
+    const labelNames = Object.values(labels)
+      .filter(l => l !== labels.needsMoreApprovals)
+      .map(l => l.name);
     return this.data.labels
       .map(l => l.name)
       .filter(name => !labelNames.includes(name));
   }
 
   async setLabelsByKeys(keys: Array<keyof typeof labels>) {
-    const uniqueKeys = [...new Set(keys)];
     await this.octokit.issues.setLabels({
       owner: this.owner,
       repo: this.repo,
       issue_number: this.number,
       labels: [
-        ...this.additionalLabels,
-        ...uniqueKeys.map(key => labels[key].name),
+        ...new Set([
+          ...this.additionalLabels,
+          ...keys.map(key => labels[key].name),
+        ]),
       ],
     });
   }
@@ -127,7 +132,9 @@ export default class PullRequest {
     });
   }
 
-  async hasFailingCI(): Promise<boolean> {
+  // 'pending' covers checks that are still running and commits whose checks
+  // have not started yet, so a PR is only 'passing' once everything finished.
+  async getCIStatus(): Promise<'failing' | 'pending' | 'passing'> {
     const workflowRuns = await this.octokit.paginate(
       this.octokit.actions.listWorkflowRunsForRepo,
       {
@@ -165,9 +172,16 @@ export default class PullRequest {
       },
     );
 
+    let pending = false;
+    let sawRun = false;
     for (const suite of suites) {
       if (supersededSuiteIds.has(suite.id)) {
         continue;
+      }
+      // A queued workflow has no check runs yet. Other apps leave suites
+      // queued forever without ever running, so only workflow suites count.
+      if (latestSuiteIds.has(suite.id) && suite.status !== 'completed') {
+        pending = true;
       }
       const runs = await this.octokit.paginate(
         this.octokit.checks.listForSuite,
@@ -179,11 +193,13 @@ export default class PullRequest {
         },
       );
       if (runs.some(r => r.conclusion === 'failure')) {
-        return true;
+        return 'failing';
       }
+      sawRun ||= runs.length > 0;
+      pending ||= runs.some(r => r.conclusion == null);
     }
 
-    return false;
+    return pending || !sawRun ? 'pending' : 'passing';
   }
 
   async getRequiredReviews() {
