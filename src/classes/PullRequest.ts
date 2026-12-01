@@ -4,6 +4,8 @@ import { labels } from '../labels.js';
 
 const COPILOT_USER_ID = 198982749;
 const CODERABBIT_LOGIN = 'coderabbitai[bot]';
+const FAILED_CONCLUSIONS = ['failure', 'timed_out'];
+const GREEN_CONCLUSIONS = ['success', 'neutral', 'skipped'];
 
 type TContext = Context<
   'pull_request' | 'pull_request_review' | 'pull_request_review_comment'
@@ -192,11 +194,15 @@ export default class PullRequest {
           per_page: 100,
         },
       );
-      if (runs.some(r => r.conclusion === 'failure')) {
+      if (runs.some(r => FAILED_CONCLUSIONS.includes(r.conclusion ?? ''))) {
         return 'failing';
       }
       sawRun ||= runs.length > 0;
-      pending ||= runs.some(r => r.conclusion == null);
+      // Anything else that is not green (still running, cancelled, awaiting
+      // approval, stale) is not a failure, but must not count as passing.
+      pending ||= runs.some(
+        r => !GREEN_CONCLUSIONS.includes(r.conclusion ?? ''),
+      );
     }
 
     return pending || !sawRun ? 'pending' : 'passing';
